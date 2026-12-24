@@ -1,5 +1,5 @@
 /**
- * Database seed: loads the 1,305-product catalogue, coupons, sample reviews and
+ * Database seed: loads the 10,000-product catalogue, coupons, sample reviews and
  * the first accounts.
  *
  *   npm run seed                      (local development)
@@ -24,6 +24,7 @@ const Coupon = require('../models/Coupon');
 const Wishlist = require('../models/Wishlist');
 const RecentView = require('../models/RecentView');
 const products = require('./products');
+const { generateProducts, imageFor } = require('./generateProducts');
 
 const sampleReviews = [
   { rating: 5, comment: 'Excellent quality, totally worth the price.' },
@@ -72,7 +73,15 @@ const seed = async () => {
   });
   const user = production ? null : await User.create({ name: 'Test User', email: 'user@shop.com', password: 'user123', emailVerified: true });
 
-  const created = await Product.insertMany(products);
+  const existingWithRemoteImages = products.map((product, index) => ({
+    ...product,
+    image: imageFor(product.category, index),
+  }));
+  const catalog = [
+    ...existingWithRemoteImages,
+    ...generateProducts(products.length, 10000),
+  ];
+  const created = await Product.insertMany(catalog, { ordered: true });
   const yearAhead = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
   await Coupon.create([
     { code: 'WELCOME10', type: 'PERCENT', value: 10, minOrderValue: 500, maxDiscount: 2000, usageLimit: 100, expiresAt: yearAhead, description: '10% off your order, up to ₹2,000' },
