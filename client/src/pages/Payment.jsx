@@ -78,6 +78,7 @@ export default function Payment() {
   const navigate = useNavigate();
   const { loadCart } = useCart();
   const config = useConfig();
+  const razorpayTest = config.razorpayMode === "test";
 
   const [order, setOrder] = useState(null);
   const [status, setStatus] = useState("loading");
@@ -130,7 +131,7 @@ export default function Payment() {
   const cod = order ? codCheck(order.total, pin, config) : { ok: false, reason: "" };
   const methods = [
     ...(!IS_DEMO && config.razorpay
-      ? [{ id: "RAZORPAY", label: "Razorpay Secure Checkout", description: "UPI, cards, net banking and wallets", icon: ShieldCheck }]
+      ? [{ id: "RAZORPAY", label: razorpayTest ? "Razorpay Test Checkout" : "Razorpay Secure Checkout", description: razorpayTest ? "Authorized testers only · No real money charged" : "UPI, cards, net banking and wallets", icon: ShieldCheck }]
       : []),
     ...(config.sandboxPayments
       ? [
@@ -175,8 +176,8 @@ export default function Payment() {
             key: checkout.keyId,
             amount: checkout.amount,
             currency: checkout.currency,
-            name: "ShopNest",
-            description: `Order ${order.orderNo || order.id}`,
+            name: checkout.mode === "test" ? "ShopNest (TEST)" : "ShopNest",
+            description: `${checkout.mode === "test" ? "Test order" : "Order"} ${order.orderNo || order.id}`,
             order_id: checkout.razorpayOrderId,
             prefill: {
               name: order.shippingAddress?.fullName || "",
@@ -199,7 +200,7 @@ export default function Payment() {
           });
           razorpay.open();
         });
-        setPaid("ONLINE");
+        setPaid(checkout.mode === "test" ? "RAZORPAY_TEST" : "ONLINE");
         Promise.resolve(loadCart({ silent: true })).catch(() => {});
         return;
       }
@@ -285,12 +286,12 @@ export default function Payment() {
         <StateMessage
           icon={CheckCircle2}
           iconClassName="text-success"
-          title={paid === "COD" ? "Order confirmed" : "Payment successful"}
+          title={paid === "COD" ? "Order confirmed" : paid === "RAZORPAY_TEST" ? "Test payment successful" : "Payment successful"}
           action={<Link to={`/orders/${id}`} className={buttonClasses()}>View order</Link>}
         >
           {paid === "COD"
             ? `Pay ${formatPrice(payTotal)} in cash or UPI when it arrives. Your order number is ${order.orderNo || order.id}.`
-            : `Thanks for your order ${order.orderNo || ""}. Taking you to the order details...`}
+            : paid === "RAZORPAY_TEST" ? "No real money was charged. This test order will not be shipped. Cancel the order after testing to release its reserved stock." : `Thanks for your order ${order.orderNo || ""}. Taking you to the order details...`}
         </StateMessage>
       </PageShell>
     );
@@ -325,7 +326,7 @@ export default function Payment() {
   const buttonText = {
     COD: `Place order · Pay ${formatPrice(payTotal)} on delivery`,
     UPI: `Pay ${formatPrice(order.total)} with UPI`,
-    RAZORPAY: "Pay securely",
+    RAZORPAY: razorpayTest ? "Run test payment" : "Pay securely",
     CARD: IS_DEMO ? "Confirm demo payment" : `Pay ${formatPrice(order.total)}`,
   }[method];
 
@@ -409,7 +410,7 @@ export default function Payment() {
               {IS_DEMO
                 ? "This is a demo store. No payment provider is contacted and no money is charged."
                 : method === "RAZORPAY"
-                  ? "Payments are securely processed by Razorpay. You may pay with UPI, card, net banking or wallet."
+                  ? razorpayTest ? "Razorpay test mode: use only test payment details. No real money will be charged and no goods will be shipped." : "Payments are securely processed by Razorpay. You may pay with UPI, card, net banking or wallet."
                   : "Sandbox payments are for testing only and never charge a real account."}
             </p>
 

@@ -18,6 +18,7 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Razorpay = require('razorpay');
+const { razorpayMode, testAccountAllowed, validSignature, capturedPaymentMatches } = require('../utils/razorpayConfig');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Cart = require('../models/Cart');
@@ -89,17 +90,18 @@ const loadOrder = async (req, res) => {
 };
 
 // Create the Razorpay client from the environment keys, or explain what is missing.
-const getRazorpay = () => {
-  if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
-    throw new Error('Razorpay is not configured. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to the server environment.');
+const getRazorpay = () => new Razorpay({
+  key_id: process.env.RAZORPAY_KEY_ID.trim(),
+  key_secret: process.env.RAZORPAY_KEY_SECRET.trim(),
+});
+
+const requireRazorpay = (user) => {
+  const mode = razorpayMode();
+  if (!mode) throw httpError(503, 'Razorpay is unavailable. Contact support.');
+  if (mode === 'test' && !testAccountAllowed(user)) {
+    throw httpError(403, 'Razorpay Test Mode is restricted to authorized test accounts.');
   }
-  if (process.env.NODE_ENV === 'production' && !process.env.RAZORPAY_KEY_ID.startsWith('rzp_live_')) {
-    throw new Error('Production requires Razorpay live keys');
-  }
-  return new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID,
-    key_secret: process.env.RAZORPAY_KEY_SECRET,
-  });
+  return mode;
 };
 
 // A friendly order number such as SN48213907. Retries on the rare collision.
@@ -113,6 +115,7 @@ const generateOrderNo = async (session) => {
 
 // POST /api/orders/:id/razorpay: create the payment on Razorpay's side for a pending order.
 const createRazorpayOrder = async (req, res) => {
+  const mode = requireRazorpay(req.user);
   const order = await loadOrder(req, res);
   if (!order.user.equals(req.user._id)) {
     res.status(403);
@@ -145,16 +148,22 @@ const createRazorpayOrder = async (req, res) => {
   } catch (err) {
     const statusCode = err.statusCode || err.status;
     if (statusCode === 401) {
-      res.status(401);
-      throw new Error('Razorpay authentication failed');
+      throw httpError(502, 'Razorpay gateway authentication failed. Contact support.');
     }
-    res.status(500);
-    throw new Error('Unable to create Razorpay order');
+    throw httpError(502, 'Unable to create Razorpay order. Please retry.');
   }
-  await Order.updateOne({ _id: order._id }, { $set: { 'payment.razorpayOrderId': razorpayOrder.id } });
+  if (!razorpayOrder?.id || razorpayOrder.amount !== amount || razorpayOrder.currency !== 'INR') {
+    throw httpError(502, 'Razorpay returned an invalid order.');
+  }
+  const saved = await Order.updateOne(
+    { _id: order._id, status: PENDING_PAYMENT, expiresAt: { $gt: new Date() } },
+    { $set: { 'payment.razorpayOrderId': razorpayOrder.id, 'payment.razorpayOrderMode': mode } }
+  );
+  if (!saved.matchedCount) throw httpError(409, 'Order changed or expired. Please refresh.');
 
   res.json({
-    keyId: process.env.RAZORPAY_KEY_ID,
+    keyId: process.env.RAZORPAY_KEY_ID.trim(),
+    mode,
     razorpayOrderId: razorpayOrder.id,
     amount: razorpayOrder.amount,
     currency: razorpayOrder.currency,
@@ -163,46 +172,53 @@ const createRazorpayOrder = async (req, res) => {
 
 // POST /api/orders/:id/verify: check Razorpay's signature (HMAC with our secret) before marking the order paid. Never trust the browser's claim of payment.
 const verifyRazorpayPayment = async (req, res) => {
+  const mode = requireRazorpay(req.user);
   const { razorpay_payment_id: paymentId, razorpay_order_id: razorpayOrderId, razorpay_signature: signature } = req.body || {};
   if (!paymentId || !razorpayOrderId || !signature) {
     res.status(400);
     throw new Error('Missing Razorpay payment details');
-  }
-  if (!process.env.RAZORPAY_KEY_SECRET) {
-    res.status(500);
-    throw new Error('Razorpay is not configured');
   }
   const order = await loadOrder(req, res);
   if (!order.user.equals(req.user._id)) {
     res.status(403);
     throw new Error('You can only verify your own payment');
   }
-  if (order.payment?.razorpayOrderId !== razorpayOrderId) {
+  if (order.payment?.razorpayOrderId !== razorpayOrderId || order.payment?.razorpayOrderMode !== mode) {
     res.status(400);
     throw new Error('Razorpay order does not belong to this order');
   }
 
-  const expectedSignature = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-    .update(`${razorpayOrderId}|${paymentId}`)
-    .digest('hex');
-  if (Buffer.from(expectedSignature).length !== Buffer.from(signature).length ||
-      !crypto.timingSafeEqual(Buffer.from(expectedSignature), Buffer.from(signature))) {
+  if (!validSignature(razorpayOrderId, paymentId, signature, process.env.RAZORPAY_KEY_SECRET.trim())) {
     res.status(400);
     throw new Error('Razorpay payment verification failed');
   }
 
+  // A valid signature proves the gateway response, not that funds were captured.
+  // Verify the payment against the original server-priced INR order.
+  if (order.status === PAID && order.payment?.transactionId === paymentId && order.payment?.razorpayMode === mode) return res.json(order);
+  let gatewayPayment;
+  try {
+    gatewayPayment = await getRazorpay().payments.fetch(paymentId);
+  } catch {
+    throw httpError(502, 'Could not confirm Razorpay payment with the gateway.');
+  }
+  if (!capturedPaymentMatches(gatewayPayment, razorpayOrderId, paymentId, Math.round(order.totalPrice * 100))) {
+    throw httpError(409, 'Razorpay payment is not confirmed as captured for this order.');
+  }
+
   const now = new Date();
   const paid = await Order.findOneAndUpdate(
-    { _id: order._id, status: PENDING_PAYMENT, expiresAt: { $gt: now } },
+    { _id: order._id, status: PENDING_PAYMENT, expiresAt: { $gt: now }, 'payment.razorpayOrderId': razorpayOrderId, 'payment.razorpayOrderMode': mode },
     {
       $set: {
         status: PAID,
         'payment.method': 'RAZORPAY',
+        'payment.razorpayMode': mode,
         'payment.status': 'PAID',
         'payment.transactionId': paymentId,
         'payment.paidAt': now,
       },
-      $push: { statusHistory: { status: PAID, at: now, note: 'Payment received via Razorpay' } },
+      $push: { statusHistory: { status: PAID, at: now, note: mode === 'test' ? 'Razorpay TEST payment verified. No money charged; do not ship.' : 'Payment received via Razorpay' } },
     },
     { returnDocument: 'after' }
   );
@@ -210,7 +226,8 @@ const verifyRazorpayPayment = async (req, res) => {
     res.status(409);
     throw new Error('Order was already paid, cancelled or expired.');
   }
-  notify(req.user.email, req.user.name, paid, 'Payment received – your order is confirmed');
+  // Never send a real order confirmation for a simulated payment.
+  if (mode === 'live') notify(req.user.email, req.user.name, paid, 'Payment received – your order is confirmed');
   res.json(paid);
 };
 
@@ -615,8 +632,8 @@ const getOrderTracking = async (req, res) => {
     res.status(404);
     throw new Error('Order not found');
   }
-  const { _id, orderNo, status, statusHistory, createdAt, updatedAt, delivery } = order.toObject();
-  res.json({ _id, orderNo, status, statusHistory, createdAt, updatedAt, delivery });
+  const { _id, orderNo, status, statusHistory, createdAt, updatedAt, delivery, payment } = order.toObject();
+  res.json({ _id, orderNo, status, statusHistory, createdAt, updatedAt, delivery, payment: { razorpayMode: payment?.razorpayMode } });
 };
 
 // Last 10 digits of a phone number, so +91 and spaces do not matter when matching.
@@ -655,7 +672,7 @@ const trackOrder = async (req, res) => {
     codFee: order.codFee || 0,
     totalPrice: order.totalPrice,
     couponCode: order.couponCode,
-    payment: { method: order.payment?.method, status: order.payment?.status },
+    payment: { method: order.payment?.method, status: order.payment?.status, razorpayMode: order.payment?.razorpayMode },
     shippingAddress: {
       fullName: order.shippingAddress?.fullName,
       city: order.shippingAddress?.city,
@@ -685,6 +702,7 @@ const updateOrderStatus = async (req, res) => {
   const { status } = req.body || {};
   const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 200) : '';
   const order = await loadOrder(req, res);
+  if (order.payment?.razorpayMode === 'test') throw httpError(409, 'Test orders cannot be fulfilled. Cancel the test order to release stock.');
   if (!(ALLOWED_NEXT[order.status] || []).includes(status)) {
     res.status(400);
     throw new Error(`Cannot change status from ${order.status} to ${status}`);

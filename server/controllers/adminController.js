@@ -64,6 +64,7 @@ const validateRange = (req, res) => {
 const revenueFilter = (startDate, endDate) => ({
   status: { $in: [...REVENUE_STATUSES] },
   'payment.status': { $ne: 'REFUNDED' },
+  'payment.razorpayMode': { $ne: 'test' },
   createdAt: { $gte: startDate, $lte: endDate },
 });
 
@@ -75,13 +76,13 @@ const startOfIstDay = () => new Date(Math.floor((Date.now() + IST_OFFSET_MS) / 8
 
 // Numbers for the top of the dashboard: today's sales, orders to fulfil, cash on delivery still to collect, payment mix, low stock, unread messages, subscribers and returns waiting for a decision. Runs the queries in parallel.
 const getOverview = async () => {
-  const revenue = { status: { $in: [...REVENUE_STATUSES] }, 'payment.status': { $ne: 'REFUNDED' } };
+  const revenue = { status: { $in: [...REVENUE_STATUSES] }, 'payment.status': { $ne: 'REFUNDED' }, 'payment.razorpayMode': { $ne: 'test' } };
   const [today, toFulfil, codPending, paymentMix, lowStock, unreadMessages, subscribers, returnsPending] = await Promise.all([
     Order.aggregate([
       { $match: { ...revenue, createdAt: { $gte: startOfIstDay() } } },
       { $group: { _id: null, sales: { $sum: '$totalPrice' }, orders: { $sum: 1 } } },
     ]),
-    Order.countDocuments({ status: { $in: [ORDER_STATUS.PAID, ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKED] } }),
+    Order.countDocuments({ status: { $in: [ORDER_STATUS.PAID, ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKED] }, 'payment.razorpayMode': { $ne: 'test' } }),
     Order.aggregate([
       { $match: { 'payment.method': 'COD', status: { $in: [ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKED, ORDER_STATUS.SHIPPED, ORDER_STATUS.OUT_FOR_DELIVERY] } } },
       { $group: { _id: null, amount: { $sum: '$totalPrice' }, orders: { $sum: 1 } } },
@@ -250,7 +251,7 @@ const getCustomers = async (req, res) => {
   const ids = users.map((user) => user._id);
   const summaries = await Order.aggregate([
     { $match: { user: { $in: ids } } },
-    { $group: { _id: '$user', orderCount: { $sum: 1 }, spent: { $sum: { $cond: [{ $and: [{ $in: ['$status', [...REVENUE_STATUSES]] }, { $ne: ['$payment.status', 'REFUNDED'] }] }, '$totalPrice', 0] } }, lastOrderAt: { $max: '$createdAt' } } },
+    { $group: { _id: '$user', orderCount: { $sum: 1 }, spent: { $sum: { $cond: [{ $and: [{ $in: ['$status', [...REVENUE_STATUSES]] }, { $ne: ['$payment.status', 'REFUNDED'] }, { $ne: [{ $ifNull: ['$payment.razorpayMode', ''] }, 'test'] }] }, '$totalPrice', 0] } }, lastOrderAt: { $max: '$createdAt' } } },
   ]);
   const summaryMap = new Map(summaries.map((summary) => [String(summary._id), summary]));
   const customers = users.map((user) => {

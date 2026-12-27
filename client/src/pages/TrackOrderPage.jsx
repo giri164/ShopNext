@@ -61,7 +61,7 @@ export default function TrackOrder() {
   }
 
   const status = order && statusMeta(order.status);
-  const eta = order?.delivery?.to && !["CANCELLED", "EXPIRED", "DELIVERED"].includes(order.status) ? formatWindow(order.delivery) : "";
+  const eta = order?.payment?.razorpayMode !== "test" && order?.delivery?.to && !["CANCELLED", "EXPIRED", "DELIVERED"].includes(order.status) ? formatWindow(order.delivery) : "";
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-8">
@@ -104,6 +104,7 @@ export default function TrackOrder() {
             </div>
             <strong className={`rounded-full px-4 py-2 text-sm ${status.cls}`}>{status.label}</strong>
           </div>
+          {order.payment?.razorpayMode === "test" && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-900">TEST ORDER · No real payment or shipment.</p>}
           {eta && (
             <p className="mt-4 flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm font-semibold text-secondary">
               <Truck size={16} className="text-primary" /> Expected {eta}

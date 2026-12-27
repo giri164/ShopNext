@@ -34,6 +34,12 @@ export default function InvoicePage() {
   }
   if (!order) return <div className="mx-auto max-w-3xl animate-pulse px-4 py-10"><div className="h-96 rounded-2xl bg-white shadow-card" /></div>;
 
+  if (order.payment?.razorpayMode === "test") return (
+    <div className="mx-auto max-w-3xl px-4 py-10">
+      <p className="rounded-xl bg-amber-50 p-4 text-amber-900">This is a Razorpay test order, not a financial transaction. No tax invoice is available.</p>
+      <Link to={`/orders/${order.id}`} className="mt-4 block font-bold text-primary">← Order details</Link>
+    </div>
+  );
   const a = order.shippingAddress || {};
   const number = order.orderNo || String(order.id).slice(-8).toUpperCase();
   return (

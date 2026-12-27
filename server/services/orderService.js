@@ -28,7 +28,8 @@ const cancelAndRestock = async (orderId, allowedStatuses, { reason = '', note = 
       cancelled = null;
       const current = await Order.findOne({ _id: orderId, status: { $in: allowedStatuses } }).session(session);
       if (!current) return;
-      const refunded = current.payment?.status === 'PAID';
+      const isTest = current.payment?.razorpayMode === 'test';
+      const refunded = current.payment?.status === 'PAID' && !isTest;
       cancelled = await Order.findOneAndUpdate(
         { _id: orderId, status: current.status },
         {
@@ -41,7 +42,7 @@ const cancelAndRestock = async (orderId, allowedStatuses, { reason = '', note = 
             statusHistory: {
               status: ORDER_STATUS.CANCELLED,
               at: new Date(),
-              note: note || (refunded ? 'Order cancelled. Your refund has been initiated.' : 'Order cancelled'),
+              note: isTest ? 'Test order cancelled; no real money was charged.' : (note || (refunded ? 'Order cancelled. Your refund has been initiated.' : 'Order cancelled')),
             },
           },
         },
@@ -205,7 +206,7 @@ const ordersToCsv = (orders) => {
     order.codFee || 0,
     order.totalPrice,
     order.delivery?.method || 'STANDARD',
-    order.payment?.method || '',
+    order.payment?.razorpayMode === 'test' ? 'RAZORPAY (TEST)' : (order.payment?.method || ''),
     order.payment?.status || 'PENDING',
     order.status,
     order.coinsUsed || 0,

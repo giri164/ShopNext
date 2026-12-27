@@ -30,6 +30,7 @@ test('analytics revenue includes paid and fulfillment states only', () => {
   ]);
   assert.ok(!filter.status.$in.includes(ORDER_STATUS.CANCELLED));
   assert.ok(!filter.status.$in.includes(ORDER_STATUS.PENDING_PAYMENT));
+  assert.deepEqual(filter['payment.razorpayMode'], { $ne: 'test' });
   assert.equal(filter.createdAt.$gte, start);
   assert.equal(filter.createdAt.$lte, end);
 });

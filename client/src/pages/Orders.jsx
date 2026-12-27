@@ -20,7 +20,7 @@ import { formatPrice, getErrorMessage, getProductImage } from "../utils/helpers"
 
 const IN_TRANSIT = ["PROCESSING", "PACKED", "SHIPPED", "OUT_FOR_DELIVERY", "PAID"];
 const PAYABLE = ["PENDING_PAYMENT", "PAYMENT_FAILED"];
-const hasInvoice = (order) => !PAYABLE.includes(order.status) && order.status !== "EXPIRED" && !(order.status === "CANCELLED" && order.payment?.status !== "REFUNDED");
+const hasInvoice = (order) => order.payment?.razorpayMode !== "test" && !PAYABLE.includes(order.status) && order.status !== "EXPIRED" && !(order.status === "CANCELLED" && order.payment?.status !== "REFUNDED");
 
 function OrdersSkeleton() {
   return (
@@ -139,7 +139,7 @@ export default function Orders() {
     content = rows.map((o) => {
       const status = statusMeta(o.status);
       const a = o.shippingAddress || {};
-      const eta = o.delivery?.to && IN_TRANSIT.includes(o.status) ? formatWindow(o.delivery) : "";
+      const eta = o.payment?.razorpayMode !== "test" && o.delivery?.to && IN_TRANSIT.includes(o.status) ? formatWindow(o.delivery) : "";
       const number = o.orderNo || String(o.id).slice(-8).toUpperCase();
       return (
         <article className="mb-5 rounded-xl bg-white p-5 shadow-card sm:p-6" key={o.id} aria-label={`Order ${number}`}>
@@ -155,6 +155,7 @@ export default function Orders() {
             </div>
           </div>
 
+          {o.payment?.razorpayMode === "test" && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-900">TEST ORDER · No real money charged. No shipment. Cancel after testing to release stock.</p>}
           {eta && (
             <p className="mt-3 flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm font-semibold text-secondary">
               <Truck size={16} className="text-primary" /> {o.delivery.method === "EXPRESS" ? "Express" : "Standard"} delivery · arriving {eta}

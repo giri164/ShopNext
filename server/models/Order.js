@@ -74,6 +74,8 @@ const orderSchema = new mongoose.Schema(
       transactionId: String,
       paidAt: Date,
       razorpayOrderId: String,
+      razorpayOrderMode: { type: String, enum: ['test', 'live'] },
+      razorpayMode: { type: String, enum: ['test', 'live'] },
       upi: {
         vpa: String,
         app: String,

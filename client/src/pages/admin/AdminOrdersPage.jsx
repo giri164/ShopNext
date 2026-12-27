@@ -224,7 +224,7 @@ export default function AdminOrdersPage() {
           const a = o.shippingAddress || {};
           const status = statusMeta(o.status);
           const pay = PAYMENT_STATUS_META[o.payment?.status];
-          const next = NEXT_STATUSES[o.status] || [];
+          const next = o.payment?.razorpayMode === "test" ? [] : (NEXT_STATUSES[o.status] || []);
           return (
             <article key={o.id}>
               <div className="row">
@@ -238,6 +238,7 @@ export default function AdminOrdersPage() {
                   <span className={`rounded-full px-3 py-1 text-xs font-bold ${status.cls}`}>{status.label}</span>
                 </span>
               </div>
+              {o.payment?.razorpayMode === "test" && <p className="my-2 rounded-lg bg-amber-50 p-2 text-sm font-bold text-amber-900">TEST ORDER — do not fulfill. No real money received. Cancel to return stock.</p>}
               <p className="my-2 text-sm text-slate-500">
                 {formatDateTime(o.createdAt)} · {o.user?.name || a.fullName || "Customer"} {o.user?.email && `(${o.user.email})`}
                 {o.delivery?.method === "EXPRESS" && <b className="ml-2 text-fuchsia-700">EXPRESS</b>}

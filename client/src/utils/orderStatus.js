@@ -58,7 +58,7 @@ export function paymentLabel(order) {
   const payment = order.payment || {};
   if (payment.method === "COD") return "Cash on Delivery";
   if (payment.method === "UPI") return payment.upi?.vpa ? `UPI (${payment.upi.vpa})` : "UPI";
-  if (payment.method === "RAZORPAY") return "Razorpay";
+  if (payment.method === "RAZORPAY") return payment.razorpayMode === "test" ? "Razorpay (TEST – no real money)" : "Razorpay";
   if (payment.method === "CARD") return "Card";
   return payment.method || "Not paid yet";
 }

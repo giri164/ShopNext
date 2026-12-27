@@ -5,6 +5,7 @@
  * Nothing secret may ever be added here.
  */
 const Coupon = require('../models/Coupon');
+const { razorpayMode } = require('../utils/razorpayConfig');
 const { describe } = require('../services/couponService');
 const { publicClientId } = require('../services/googleAuthService');
 const {
@@ -19,6 +20,7 @@ const getConfig = async (req, res) => {
     isPublic: true,
     $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
   }).sort({ createdAt: 1 }).limit(6).lean();
+  const mode = razorpayMode();
   res.set('Cache-Control', 'public, max-age=60');
   res.json({
     freeShippingMin: FREE_SHIPPING_MIN,
@@ -31,7 +33,8 @@ const getConfig = async (req, res) => {
     returnReasons: RETURN_REASONS,
     coins: { value: COIN_VALUE, earnRate: COIN_EARN_RATE, maxRedeemPct: COIN_MAX_REDEEM_PCT },
     sandboxPayments: sandboxPaymentsEnabled(),
-    razorpay: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
+    razorpay: Boolean(mode),
+    razorpayMode: mode,
     // A Google client id is public by design (it is visible in the page); the secret is never used.
     googleClientId: publicClientId(),
     referralBonus: REFERRAL_BONUS,
