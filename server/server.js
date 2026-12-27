@@ -18,6 +18,7 @@ const morgan = require('morgan');
 const mongoose = require('mongoose');
 const rateLimit = require('express-rate-limit');
 const connectDB = require('./config/db');
+const { isEmailConfigured } = require('./services/emailService');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 const productRoutes = require('./routes/productRoutes');
 const authRoutes = require('./routes/authRoutes');
@@ -136,8 +137,8 @@ const productionProblems = () => {
   if (!process.env.JWT_SECRET) problems.push('JWT_SECRET is missing');
   else if (process.env.JWT_SECRET.length < 32) problems.push('JWT_SECRET must be at least 32 characters');
   if (!process.env.CLIENT_URL) problems.push('CLIENT_URL is missing (the website address allowed to call this API)');
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    problems.push('SMTP_HOST, SMTP_USER and SMTP_PASS are required to send verification codes');
+  if (!isEmailConfigured()) {
+    problems.push('Configure EMAIL_PROVIDER=brevo with BREVO_API_KEY and BREVO_SENDER_EMAIL, or EMAIL_PROVIDER=smtp with SMTP_HOST, SMTP_USER and SMTP_PASS');
   }
   return problems;
 };

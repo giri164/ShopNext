@@ -1,19 +1,57 @@
 /**
- * Email sending through SMTP (nodemailer): verification codes and order emails.
- * In development, when SMTP is not configured, the message is printed to the
+ * Email sending through Brevo HTTPS or SMTP: verification codes and order emails.
+ * In development, when the selected email provider is not configured, the message is printed to the
  * console instead, so sign-up can be tried without a mail account. In production a
  * missing mail configuration is an error.
  */
-const nodemailer = require('nodemailer');
-
 let transporter;
 
-// True when SMTP_HOST, SMTP_USER and SMTP_PASS are set.
-const isEmailConfigured = () => Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+// Select a single delivery method. Keep SMTP as the default for local development.
+const emailProvider = () => (process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase();
+const isEmailConfigured = () => {
+  if (emailProvider() === 'brevo') {
+    return Boolean(process.env.BREVO_API_KEY?.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((process.env.BREVO_SENDER_EMAIL || '').trim()));
+  }
+  if (emailProvider() !== 'smtp') return false;
+  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+};
+
+// Brevo uses HTTPS, so it works with hosts that block outbound SMTP.
+const sendWithBrevo = async ({ to, subject, html, text }) => {
+  const body = {
+    sender: { name: 'ShopNest', email: process.env.BREVO_SENDER_EMAIL.trim() },
+    to: [{ email: to }],
+    subject,
+    ...(html ? { htmlContent: html } : { textContent: text }),
+  };
+  let response;
+  try {
+    response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY.trim(),
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+      redirect: 'error',
+    });
+  } catch {
+    throw new Error('Brevo email request failed or timed out');
+  }
+  if (!response.ok) {
+    // Never log the provider response body, recipient, OTP or API key here.
+    throw new Error(`Brevo email request failed (HTTP ${response.status})`);
+  }
+  const result = await response.json().catch(() => ({}));
+  return { messageId: result.messageId };
+};
 
 // Create the SMTP connection once and reuse it.
 const getTransporter = () => {
   if (!transporter) {
+    const nodemailer = require('nodemailer');
     const port = Number(process.env.SMTP_PORT || 587);
     transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
@@ -53,6 +91,7 @@ const sendMail = async ({ to, subject, html, text }) => {
     console.log(`[email:dev] to=${to} subject="${subject}" ${text}`);
     return { dev: true };
   }
+  if (emailProvider() === 'brevo') return sendWithBrevo({ to, subject, html, text });
   return getTransporter().sendMail({
     from: process.env.EMAIL_FROM || process.env.MAIL_FROM || `ShopNest <${process.env.SMTP_USER}>`,
     to,
