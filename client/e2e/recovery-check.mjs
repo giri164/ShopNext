@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const temp = fs.mkdtempSync(path.join(root, ".recovery-test-"));
@@ -44,11 +46,17 @@ const load = (name) => import(pathToFileURL(path.join(temp, name)).href);
 
 try {
   const { productPhoto } = await load("utils/productPhotos.js");
+  const { imageFor, generateProducts } = require("../../server/seed/generateProducts");
   const catalogue = JSON.parse(fs.readFileSync(path.join(root, "src/api/catalog.json"), "utf8"));
   for (const p of catalogue) {
     const url = productPhoto(p);
     assert.ok(url.startsWith("/shopnest-products/"), p.name);
     assert.ok(fs.existsSync(path.join(root, "public", url.slice(1))), p.name + ": " + url);
+    // The database seed deliberately replaces every original image with one
+    // of three category photos. Each of those must resolve to the named asset.
+    for (let i = 0; i < 3; i++) {
+      assert.equal(productPhoto({ ...p, image: imageFor(p.category, i) }), url, p.name);
+    }
   }
   const phone = catalogue[0];
   const expected = productPhoto(phone);
@@ -56,7 +64,12 @@ try {
   assert.equal(productPhoto({ name: phone.name, image: "/mern-shop/shopnest-products/not-present.svg" }), expected);
   assert.equal(productPhoto({ name: phone.name, image: "/old/shopnest-products/NOVA-X5-SMARTPHONE.WEBP" }), expected);
   assert.equal(productPhoto({ name: phone.name, image: "https://example.com/custom.webp" }), "https://example.com/custom.webp");
-  console.log("PASS: all " + catalogue.length + " catalogue products resolve to existing bundled files; legacy URL repairs pass.");
+  const differentUnsplash = "https://images.unsplash.com/photo-1234567890123-custom?w=800";
+  assert.equal(productPhoto({ name: phone.name, image: differentUnsplash }), differentUnsplash);
+  // Unknown generated records must not be given a different product's photo.
+  const generated = generateProducts(catalogue.length, 10000);
+  for (const p of generated) assert.equal(productPhoto(p), p.image, p.name);
+  console.log("PASS: all " + catalogue.length + " named catalogue products use their bundled files for legacy seed images; custom URLs and " + generated.length + " unmatched generated records remain unchanged.");
 
   const { default: api, preview } = await load("api/axios.js");
   const orderApi = await load("api/orders.js");
